@@ -20,7 +20,7 @@ firmware at a time: install whichever you want to play.
 | A3, held | tuck: faster, double points |
 | HOME | quit (the filter goes back as it was) |
 
-It starts slow and keeps speeding up: more rocks, coming faster, and **your song's tempo rises with it** (up to
+It starts at a good clip and keeps speeding up: more rocks, coming faster, and **your song's tempo rises with it** (up to
 +40 %). Dodge or jump the rocks (three boards), grab the gold notes, go as far as you can and beat your **BEST**
 (kept until the FM-1 is switched off). A wipeout slams the filter shut. F5 after the last board plays again; HOME
 puts the filter and the tempo back as they were.

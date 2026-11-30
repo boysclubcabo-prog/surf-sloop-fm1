@@ -34,7 +34,7 @@ static struct {
 
 static uint32_t s_best;                     /* the record, until the FM-1 is switched off */
 static int16_t s_base_bpm;                   /* the song's tempo when the game opened (it rises with the speed) */
-#define S_SPD_START 32u                      /* 2 px a frame: a slow start */
+#define S_SPD_START 64u                      /* 4 px a frame: a lively start */
 #define S_SPD_MAX 176u                       /* 11 px a frame */
 static uint32_t s_rng = 0x9E3779B9u;
 static uint32_t s_rand(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }

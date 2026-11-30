@@ -1,0 +1,6 @@
+build/
+.DS_Store
+__pycache__/
+
+# surfer sprite sheets: only the converted firmware data is committed
+/assets/surf-src/

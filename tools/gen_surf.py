@@ -20,8 +20,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "assets" / "surf-src"
 OUT = ROOT / "firmware" / "src" / "surf_data.h"
-TARGET = 40                                   # pixels tall in the sprite; drawn 1.5x (K4 = 6)
-K4 = 6
+TARGET = 40                                   # pixels tall in the sprite; drawn 1.25x (K4 = 5)
+K4 = 5
 # animations, in the order RIDE, CUTBACK (the air trick's spin), TUCK: (files, ms per frame)
 ANIMS = [("RIDE", [f"ride_{i}" for i in (26, 27, 28, 29, 30)], 110),
          ("SPIN", [f"move_{i}" for i in (31, 32, 33, 34)], 90),

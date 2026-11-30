@@ -5,14 +5,14 @@
  *   Rocks and gold notes come in on the beat (the song's clock when it plays, else its BPM). Hit a rock: a wipeout,
  *   the filter slams shut, one of three boards lost. Gold notes score. At the lip, G5 launches an air trick (a spin):
  *   on the beat it scores double. Hold A3 to tuck: faster, double points. HOME quits; the filter goes back as it was.
- * Cheap: the sky, the wave, the rocks and the notes are drawn by code; the surfer is RLE (surf_data.h, ~5 KB);
+ * Cheap: the sky, the breaking wave, the rocks and the notes are drawn by code; the surfer is RLE (surf_data.h, ~5 KB);
  * one 240 x 124 band is redrawn per frame (20 frames/s), the score only when it changes. */
 #include "surf_data.h"
 
 #define S_FRAME_MS 50u
-#define S_BAND_Y 60u                         /* the play band: rows 60 .. 183 */
+#define S_BAND_Y 30u                         /* the play band: rows 30 .. 153 */
 #define S_BAND_H 124u
-#define S_X 64                               /* the surfer's place on the screen */
+#define S_X 72                               /* the surfer's place: in the pocket, ahead of the curl */
 #define S_NOBJ 6
 enum { SK_DOWN = 0, SK_UP = 2, SK_TUCK = 4, SK_TRICK = 26 };      /* note keys: F3, G3, A3, G5 */
 enum { SO_ROCK = 1, SO_NOTE = 2 };
@@ -32,28 +32,72 @@ static uint32_t s_rng = 0x9E3779B9u;
 static uint32_t s_rand(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
 static uint32_t s_tri(uint32_t x, uint32_t p) { uint32_t m = x % p; return m < p / 2u ? m : p - m; }
 
-/* ---- the scene, by code: a sunset, the wave's face scrolling, deep water below */
-static uint16_t sky_px(uint32_t x, uint32_t y)
+/* ---- the scene, by code: a day sky with clouds, a flat sea to the horizon, and a big wave breaking from the left:
+ * whitewater chasing the surfer, the curl's lip throwing over just behind him (a light tube under it, spray), the clean
+ * face ahead sloping down into the shoulder. The wave keeps its shape (it travels with him); its texture scrolls. */
+#define S_HORIZON 66                         /* band rows */
+#define S_CURL 34                            /* the curl's x: whitewater to the left of it */
+static uint32_t s_hash(uint32_t x, uint32_t y) { uint32_t h = x * 374761393u + y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
+static uint16_t sky_px(uint32_t x, uint32_t y)                            /* y: screen row */
 {
-    int32_t dx = (int32_t)x - 186, dy = (int32_t)y - 52;
-    if (dx * dx + dy * dy < 16 * 16 && !(y > 46u && (y % 4u) < 1u))
-        return y < 48u ? RGB(255, 236, 140) : RGB(255, 170, 80);          /* a low striped sun */
-    return y < 36u ? RGB(64, 46, 110) : y < 50u ? RGB(160, 70, 120) : y < 66u ? RGB(236, 110, 90) : RGB(252, 168, 96);
+    static const uint8_t CX[5] = {40, 104, 168, 210, 70}, CY[5] = {36, 30, 44, 62, 70}, CW[5] = {26, 18, 30, 20, 22};
+    uint32_t k;
+    for (k = 0; k < 5u; k++) {                                            /* pixel clouds, stepped */
+        int32_t dy = (int32_t)y - CY[k], dx = (int32_t)x - CX[k];
+        if (dy >= -3 && dy <= 2 && dx > -(int32_t)CW[k] + (dy < 0 ? -dy : dy) * 5 && dx < (int32_t)CW[k] - (dy < 0 ? -dy : dy) * 5)
+            return dy < 0 ? RGB(150, 200, 236) : RGB(112, 172, 222);
+    }
+    return y < 50u ? RGB(34, 112, 190) : RGB(48, 132, 204);
 }
-static int32_t crest_at(uint32_t x) { return 28 + (int32_t)s_tri(x + sf.scroll, 96u) / 8; }   /* band rows */
+#define S_CURL_Y 64                          /* the curl's centre (band rows) and size */
+#define S_CURL_R 18
+static int32_t crest_at(uint32_t x)                                       /* band row of the wave's top */
+{
+    int32_t t;
+    if ((int32_t)x <= S_CURL)
+        return 46;
+    t = ((int32_t)x - S_CURL) * 256 / (240 - S_CURL);                     /* 0 .. 256: steep by the curl, then flat */
+    return 46 + 40 * t * (512 - t) / (256 * 256);
+}
+static uint16_t water_px(uint32_t x, uint32_t yy, int32_t d)              /* the face, d rows under its top */
+{
+    if (yy < 110u && (yy % 3u) == 0u && ((x + sf.scroll * 2u + yy * 2u) % 37u) < 3u)
+        return RGB(46, 160, 176);                                         /* streaks rushing along the face */
+    return d < 10 ? RGB(24, 140, 160) : d < 30 ? RGB(14, 112, 136) : RGB(8, 84, 108);
+}
 static uint16_t wave_px(uint32_t x, uint32_t yy)
 {
-    int32_t c = crest_at(x), d = (int32_t)yy - c;
-    if (d < 0)
-        return sky_px(x, S_BAND_Y + yy);
-    if (d < 4)                                                            /* the foaming lip */
-        return ((x + sf.scroll * 3u) % 7u) < 2u ? RGB(200, 236, 250) : RGB(244, 252, 255);
-    if (yy < 110u && (yy % 5u) == 0u && ((x + sf.scroll * 2u + yy * 7u) % 41u) < 4u)
-        return RGB(120, 200, 230);                                        /* streaks running along the face */
-    return d < 18 ? RGB(40, 150, 190) : d < 40 ? RGB(26, 112, 168) : d < 66 ? RGB(18, 84, 140) : RGB(12, 60, 110);
+    int32_t c = crest_at(x), d = (int32_t)yy - c, dx = (int32_t)x - S_CURL, dy = (int32_t)yy - S_CURL_Y;
+    int32_t r2 = dx * dx + dy * dy, top;
+    uint32_t n = s_hash(x + sf.scroll, yy);
+    if (r2 < S_CURL_R * S_CURL_R && dy < 8 && !(dx > 2 && dy > 0)) {        /* the curl: a lip pouring over a tube */
+        if (r2 > (S_CURL_R - 6) * (S_CURL_R - 6))                         /* (open to the right, toward the surfer) */
+            return (n & 7u) < 2u ? RGB(196, 232, 246) : RGB(246, 252, 255);
+        return dx < -4 ? RGB(40, 170, 186) : (n & 15u) < 3u ? RGB(130, 226, 226) : RGB(76, 200, 208);
+    }
+    if (dx < -6) {                                                        /* the whitewater, billowing */
+        top = 44 + (int32_t)s_tri(x * 2u + sf.scroll / 3u, 28u) / 3 - (int32_t)((n >> 8) & 3u);
+        if ((int32_t)yy >= top) {                                         /* thins out into the water below */
+            uint32_t f = n & 255u;
+            if (yy > 86u && f < (yy - 86u) * 9u)
+                return water_px(x, yy, (int32_t)yy - 46);
+            return f < 140u ? RGB(246, 252, 255) : f < 205u ? RGB(204, 232, 246) : RGB(150, 204, 228);
+        }
+        if ((int32_t)yy > top - 10 && (n & 255u) < (uint32_t)(30 - (top - (int32_t)yy) * 3))
+            return RGB(244, 252, 255);                                    /* its spray */
+    } else if (d >= 0) {
+        if (d < 4)                                                        /* the lip along the face, white */
+            return (n & 7u) < 2u ? RGB(196, 232, 246) : RGB(246, 252, 255);
+        return water_px(x, yy, d);
+    } else if (dx < 70 && d > -12 && (n & 255u) < (uint32_t)(40 - dx / 2 + d * 3)) {
+        return RGB(244, 252, 255);                                        /* spray off the lip */
+    }
+    if (yy >= S_HORIZON)                                                  /* the flat sea behind */
+        return ((x * 3u + yy * 17u + sf.scroll / 4u) % 29u) < 2u ? RGB(40, 140, 160) : RGB(18, 104, 132);
+    return sky_px(x, S_BAND_Y + yy);
 }
 
-static int32_t feet_y(int32_t h) { return 118 - h * 36 / 100; }           /* band row of the board, at height h */
+static int32_t feet_y(int32_t h) { return 120 - h * 54 / 100; }           /* band row of the board, at height h */
 
 /* the surfer: frame fr at band (x, y) of the board's middle, 1.5x; spin, white, sinking handled by the caller */
 static void s_sprite(uint32_t fr, int32_t x, int32_t y)
@@ -87,6 +131,8 @@ static void s_dot(int32_t x, int32_t y, uint16_t c)
 static void s_object(int32_t x, int32_t h, uint32_t type)
 {
     int32_t y = feet_y(h), dx, dy;
+    if (x >= 0 && x < 240 && y < crest_at((uint32_t)x) + 8)
+        y = crest_at((uint32_t)x) + 8;
     if (type == SO_ROCK) {
         for (dy = -10; dy <= 2; dy++)
             for (dx = -9; dx <= 9; dx++)
@@ -161,17 +207,26 @@ static void s_hud(void)
 static void s_static(void)
 {
     uint32_t y, x;
-    cv_begin(240, 36, 0);                                                 /* the sky above the band */
-    for (y = 0; y < 36u; y++)
+    cv_begin(240, 6, 0);                                                  /* the sky above the band */
+    for (y = 0; y < 6u; y++)
         for (x = 0; x < 240u; x++)
             cv_px[y * 240u + x] = swap16(sky_px(x, 24u + y));
     cv_blit(0, 24);
-    lcd_fill(0, 184, 240, 56, RGB(10, 48, 92));                           /* deep water under the wave */
+    cv_begin(240, 86, 0);                                                 /* the bottom of the face, foam, shallows */
+    for (y = 0; y < 86u; y++)
+        for (x = 0; x < 240u; x++) {
+            uint32_t sy = 154u + y, n = s_hash(x, sy);
+            uint16_t c = sy < 176u ? RGB(8, 84, 108)
+                         : sy < 184u ? ((n & 255u) < 170u ? RGB(246, 252, 255) : RGB(190, 226, 242))
+                         : ((x + sy * 5u) % 23u) < 2u ? RGB(120, 200, 214) : RGB(30, 150, 170);
+            cv_px[y * 240u + x] = swap16(c);
+        }
+    cv_blit(0, 154);
 }
 
 static void s_message(const char *a, const char *b)
 {
-    cv_begin(240, 40, RGB(10, 48, 92));
+    cv_begin(240, 40, RGB(30, 150, 170));
     cv_text(120 - text_w(&FONT_L, a) / 2, 0, &FONT_L, a, RGB(255, 210, 60));
     if (b)
         cv_text(120 - text_w(&FONT_S, b) / 2, 26, &FONT_S, b, RGB(240, 250, 255));
@@ -256,7 +311,7 @@ static int s_run(void)
         }
         if (sf.air_t0) {                                                  /* the trick's arc, 700 ms */
             uint32_t t = now - sf.air_t0;
-            sf.air = t < 700u ? (int32_t)(t * (700u - t) / 4375u) : 0;
+            sf.air = t < 700u ? (int32_t)(t * (700u - t) / 5100u) : 0;
             if (t >= 700u)
                 sf.air_t0 = 0;
         }

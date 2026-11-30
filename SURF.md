@@ -7,6 +7,8 @@ filter; the wave rolls in time with your beat.
 This is a separate firmware from the dojo fighter (boysclubcabo-prog/monkey-jedisloop-fm1). The FM-1 runs one
 firmware at a time: install whichever you want to play.
 
+![Riding, an air trick, a wipeout](docs/surf/screens.png)
+
 ## Play
 
 **Hold GLO + SAVE for 1 second.** Your music keeps playing, and the game plays its filter.

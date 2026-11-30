@@ -4,7 +4,7 @@
 typedef struct { uint16_t off, len; uint8_t w, h; int8_t ox, oy; } sfrm_t;
 typedef struct { uint8_t first, n, ms; } sanim_t;
 enum { SA_RIDE, SA_SPIN, SA_TUCK, SA_COUNT };
-#define SURF_K4 6
+#define SURF_K4 5
 static const uint16_t SPAL[16] = {0, 0xF5ED, 0xE4EC, 0xBD8F, 0xDC4A, 0x942B, 0xBB67, 0xAAC7, 0x532D, 0x8A05, 0x7165, 0x5167, 0x30A4, 0x08C4, 0x0000, 0x0000};
 static const sfrm_t SFRM[] = {
     {0, 539, 41, 40, -20, -40},

@@ -26,7 +26,7 @@ K4 = 5
 ANIMS = [("RIDE", [f"ride_{i}" for i in (26, 27, 28, 29, 30)], 110),
          ("SPIN", [f"move_{i}" for i in (31, 32, 33, 34)], 90),
          ("TUCK", ["move_35"], 120),
-         ("DOWN", ["carve_40", "carve_41"], 110),
+         ("DOWN", ["carve_40"], 110),
          ("UP", ["move_31"], 110)]
 
 

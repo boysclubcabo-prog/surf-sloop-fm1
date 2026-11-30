@@ -1,0 +1,353 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* FILTER SURFER, the hidden surf game: hold GLO + SAVE for 1 s. Your SLOOP music keeps playing and the game plays it:
+ *   KNOB 1 (or F3 down / G3 up) moves the surfer down and up the wave face, and the master DJ filter (G_FILT) with
+ *   him: low in the trough the music closes into a low-pass (under water), up at the lip it opens into a high-pass.
+ *   Rocks and gold notes come in on the beat (the song's clock when it plays, else its BPM). Hit a rock: a wipeout,
+ *   the filter slams shut, one of three boards lost. Gold notes score. At the lip, G5 launches an air trick (a spin):
+ *   on the beat it scores double. Hold A3 to tuck: faster, double points. HOME quits; the filter goes back as it was.
+ * Cheap: the sky, the wave, the rocks and the notes are drawn by code; the surfer is RLE (surf_data.h, ~5 KB);
+ * one 240 x 124 band is redrawn per frame (20 frames/s), the score only when it changes. */
+#include "surf_data.h"
+
+#define S_FRAME_MS 50u
+#define S_BAND_Y 60u                         /* the play band: rows 60 .. 183 */
+#define S_BAND_H 124u
+#define S_X 64                               /* the surfer's place on the screen */
+#define S_NOBJ 6
+enum { SK_DOWN = 0, SK_UP = 2, SK_TUCK = 4, SK_TRICK = 26 };      /* note keys: F3, G3, A3, G5 */
+enum { SO_ROCK = 1, SO_NOTE = 2 };
+
+static struct {
+    int32_t h;                               /* height on the face: 0 the trough .. 100 the lip */
+    int32_t air;                             /* height above the face in a trick */
+    uint32_t air_t0, wipe_t0, score, scroll, speed, spawned;
+    uint8_t lives, wiping, tuck, over;
+    struct { int32_t x; int8_t h; uint8_t type; } o[S_NOBJ];
+    uint32_t beat_at;                        /* the last beat (ms) */
+    uint32_t say_until;
+    const char *say;
+} sf;
+
+static uint32_t s_rng = 0x9E3779B9u;
+static uint32_t s_rand(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
+static uint32_t s_tri(uint32_t x, uint32_t p) { uint32_t m = x % p; return m < p / 2u ? m : p - m; }
+
+/* ---- the scene, by code: a sunset, the wave's face scrolling, deep water below */
+static uint16_t sky_px(uint32_t x, uint32_t y)
+{
+    int32_t dx = (int32_t)x - 186, dy = (int32_t)y - 52;
+    if (dx * dx + dy * dy < 16 * 16 && !(y > 46u && (y % 4u) < 1u))
+        return y < 48u ? RGB(255, 236, 140) : RGB(255, 170, 80);          /* a low striped sun */
+    return y < 36u ? RGB(64, 46, 110) : y < 50u ? RGB(160, 70, 120) : y < 66u ? RGB(236, 110, 90) : RGB(252, 168, 96);
+}
+static int32_t crest_at(uint32_t x) { return 28 + (int32_t)s_tri(x + sf.scroll, 96u) / 8; }   /* band rows */
+static uint16_t wave_px(uint32_t x, uint32_t yy)
+{
+    int32_t c = crest_at(x), d = (int32_t)yy - c;
+    if (d < 0)
+        return sky_px(x, S_BAND_Y + yy);
+    if (d < 4)                                                            /* the foaming lip */
+        return ((x + sf.scroll * 3u) % 7u) < 2u ? RGB(200, 236, 250) : RGB(244, 252, 255);
+    if (yy < 110u && (yy % 5u) == 0u && ((x + sf.scroll * 2u + yy * 7u) % 41u) < 4u)
+        return RGB(120, 200, 230);                                        /* streaks running along the face */
+    return d < 18 ? RGB(40, 150, 190) : d < 40 ? RGB(26, 112, 168) : d < 66 ? RGB(18, 84, 140) : RGB(12, 60, 110);
+}
+
+static int32_t feet_y(int32_t h) { return 118 - h * 36 / 100; }           /* band row of the board, at height h */
+
+/* the surfer: frame fr at band (x, y) of the board's middle, 1.5x; spin, white, sinking handled by the caller */
+static void s_sprite(uint32_t fr, int32_t x, int32_t y)
+{
+    const sfrm_t *f = &SFRM[fr];
+    const uint8_t *r = SDATA + f->off;
+    int32_t w = f->w, pos = 0, i, x0 = x + f->ox * SURF_K4 / 4, y0 = y + f->oy * SURF_K4 / 4;
+    for (i = 0; i < f->len; i++) {
+        int32_t run = (r[i] >> 4) + 1, col = r[i] & 15, p;
+        if (col) {
+            uint16_t v = swap16(SPAL[col]);
+            for (p = pos; p < pos + run; p++) {
+                int32_t sx = p % w, sy = p / w, xx, yy;
+                for (yy = y0 + sy * SURF_K4 / 4; yy < y0 + (sy + 1) * SURF_K4 / 4; yy++)
+                    for (xx = x0 + sx * SURF_K4 / 4; xx < x0 + (sx + 1) * SURF_K4 / 4; xx++)
+                        if (xx >= 0 && xx < 240 && yy >= 0 && yy < (int32_t)S_BAND_H)
+                            cv_px[yy * 240 + xx] = v;
+            }
+        }
+        pos += run;
+    }
+}
+
+static void s_dot(int32_t x, int32_t y, uint16_t c)
+{
+    if (x >= 0 && x < 240 && y >= 0 && y < (int32_t)S_BAND_H)
+        cv_px[y * 240 + x] = swap16(c);
+}
+
+/* a rock (a dark lump with a light top) or a gold note, sitting on the face at height h */
+static void s_object(int32_t x, int32_t h, uint32_t type)
+{
+    int32_t y = feet_y(h), dx, dy;
+    if (type == SO_ROCK) {
+        for (dy = -10; dy <= 2; dy++)
+            for (dx = -9; dx <= 9; dx++)
+                if (dx * dx * 2 + dy * dy * 3 < 170)
+                    s_dot(x + dx, y + dy, dy < -6 ? RGB(150, 150, 160) : dx < -3 ? RGB(60, 58, 70) : RGB(96, 94, 108));
+        for (dx = -11; dx <= 11; dx += 2)
+            s_dot(x + dx, y + 3, RGB(240, 250, 255));                     /* foam around it */
+    } else {
+        for (dy = -4; dy <= 0; dy++)                                      /* an eighth note: head, stem, flag */
+            for (dx = -4; dx <= 1; dx++)
+                if (dx * dx + dy * dy * 2 < 14)
+                    s_dot(x + dx, y - 6 + dy, RGB(255, 210, 60));
+        for (dy = -20; dy <= -6; dy++)
+            s_dot(x + 1, y + dy, RGB(255, 210, 60));
+        for (dx = 2; dx <= 5; dx++)
+            s_dot(x + dx, y - 20 + dx, RGB(255, 210, 60));
+    }
+}
+
+/* one frame of the band: the wave, the objects, the surfer (riding, tucking, spinning in the air, or wiping out) */
+static void s_band(uint32_t now)
+{
+    uint32_t x, y, i, fr;
+    int32_t fy = feet_y(sf.h) - sf.air;
+    cv_begin(240, S_BAND_H, 0);
+    for (y = 0; y < S_BAND_H; y++)
+        for (x = 0; x < 240u; x++)
+            cv_px[y * 240u + x] = swap16(wave_px(x, y));
+    for (i = 0; i < S_NOBJ; i++)
+        if (sf.o[i].type)
+            s_object(sf.o[i].x, sf.o[i].h, sf.o[i].type);
+    if (sf.wiping) {                                                      /* tumbling and sinking, spray around */
+        uint32_t t = now - sf.wipe_t0, k;
+        fr = SANIM[SA_SPIN].first + (t / 80u) % SANIM[SA_SPIN].n;
+        if (t < 900u)
+            s_sprite(fr, S_X, fy + (int32_t)(t / 25u));
+        for (k = 0; k < 14u; k++) {
+            int32_t a = (int32_t)(k * 37u % 23u) - 11, r = (int32_t)(t / 30u);
+            s_dot(S_X + a * r / 6, fy - 10 - (int32_t)((k * 13u) % 9u) * r / 5 + r * r / 40, RGB(240, 250, 255));
+        }
+    } else {
+        const sanim_t *a = &SANIM[sf.air ? SA_SPIN : sf.tuck ? SA_TUCK : SA_RIDE];
+        fr = a->first + (now / a->ms) % a->n;
+        s_sprite(fr, S_X, fy);
+    }
+    cv_blit(0, S_BAND_Y);
+}
+
+/* the top bar: score, boards left, a message */
+static void s_hud(void)
+{
+    char b[12];
+    uint32_t v = sf.score, n = 0, i;
+    cv_begin(240, 24, RGB(20, 16, 40));
+    do {
+        b[10 - n++] = (char)('0' + v % 10u);
+        v /= 10u;
+    } while (v && n < 10u);
+    b[11] = 0;
+    cv_text(6, 4, &FONT_S, &b[11 - n], RGB(255, 210, 60));
+    for (i = 0; i < 3u; i++) {                                            /* boards left */
+        uint32_t x, y;
+        for (y = 9; y < 13u; y++)
+            for (x = 0; x < 14u; x++)
+                cv_px[y * 240u + 186u + i * 18u + x] = swap16(i < sf.lives ? RGB(250, 200, 80) : RGB(60, 50, 70));
+    }
+    if (sf.say)
+        cv_text(120 - text_w(&FONT_S, sf.say) / 2, 4, &FONT_S, sf.say, RGB(240, 250, 255));
+    cv_blit(0, 0);
+}
+
+static void s_static(void)
+{
+    uint32_t y, x;
+    cv_begin(240, 36, 0);                                                 /* the sky above the band */
+    for (y = 0; y < 36u; y++)
+        for (x = 0; x < 240u; x++)
+            cv_px[y * 240u + x] = swap16(sky_px(x, 24u + y));
+    cv_blit(0, 24);
+    lcd_fill(0, 184, 240, 56, RGB(10, 48, 92));                           /* deep water under the wave */
+}
+
+static void s_message(const char *a, const char *b)
+{
+    cv_begin(240, 40, RGB(10, 48, 92));
+    cv_text(120 - text_w(&FONT_L, a) / 2, 0, &FONT_L, a, RGB(255, 210, 60));
+    if (b)
+        cv_text(120 - text_w(&FONT_S, b) / 2, 26, &FONT_S, b, RGB(240, 250, 255));
+    cv_blit(0, 192);
+}
+
+/* the filter follows the surfer: low on the face a low-pass, high a high-pass, open in between; shut in a wipeout */
+static void s_filter(void)
+{
+    int32_t v = 0;
+    if (sf.wiping)
+        v = -64;
+    else if (sf.h < 40)
+        v = -(40 - sf.h) * 64 / 40;
+    else if (sf.h > 70)
+        v = (sf.h - 70) * 50 / 30;
+    song.g[G_FILT] = (int16_t)(v < -64 ? -64 : v > 63 ? 63 : v);
+}
+
+static void s_say(const char *s, uint32_t now, uint32_t ms)
+{
+    sf.say = s;
+    sf.say_until = now + ms;
+}
+
+/* one run: returns 0 to play again, -1 HOME */
+static int s_run(void)
+{
+    uint32_t now = fm1_ms, last = 0, acc = 0, prev_beat = clk_beat, next_beat = now, hb = 1u << panel.btn[B_HOME];
+    uint32_t shown_score = 0xFFFFFFFFu, shown_lives = 0xFFu;
+    const char *shown_say = 0;
+    memset(&sf, 0, sizeof sf);
+    sf.h = 55;
+    sf.lives = 3;
+    sf.speed = 4;
+    s_static();
+    s_message("FILTER SURFER", "KNOB 1   G5 TRICK   A3 TUCK");
+    for (;;) {
+        uint32_t keys = fm1_in.notes, nedge, ob, i, beat = 0;
+        int32_t steer;
+        fm1_wdt_feed();
+        usb_retry(fm1_ms);
+        now = fm1_ms;
+        acc |= fm1_input_edges(0);
+        if (acc & hb)
+            return -1;
+        if (now - last < S_FRAME_MS)
+            continue;
+        last = now;
+        ob = acc;
+        acc = 0;
+        nedge = fm1_input_note_edges();
+        steer = panel_enc(EN_K1) * 4 + (((keys >> SK_UP) & 1u) ? 3 : 0) - (((keys >> SK_DOWN) & 1u) ? 3 : 0);
+        if (song.playing) {                                               /* the beat: the song's, or its BPM */
+            if (clk_beat != prev_beat) {
+                prev_beat = clk_beat;
+                beat = 1;
+            }
+        } else if ((int32_t)(now - next_beat) >= 0) {
+            next_beat = now + 60000u / (uint32_t)(song.g[G_BPM] ? song.g[G_BPM] : 120);
+            beat = 1;
+        }
+        if (beat)
+            sf.beat_at = now;
+        if (sf.over) {                                                    /* game over: G5 again */
+            if ((nedge >> SK_TRICK) & 1u || ob & (1u << panel.btn[B_PLAY]))
+                return 0;
+            s_band(now);
+            continue;
+        }
+        sf.tuck = (uint8_t)((keys >> SK_TUCK) & 1u);
+        if (!sf.wiping) {
+            sf.h += steer;
+            sf.h = sf.h < 0 ? 0 : sf.h > 100 ? 100 : sf.h;
+            if ((nedge >> SK_TRICK) & 1u && !sf.air_t0 && sf.h >= 80) {   /* off the lip */
+                int on_beat = now - sf.beat_at < 140u || (60000u / (uint32_t)(song.g[G_BPM] ? song.g[G_BPM] : 120)) -
+                                                          (now - sf.beat_at) < 140u;
+                sf.air_t0 = now;
+                sf.score += on_beat ? 1000u : 500u;
+                s_say(on_beat ? "BEAT! +1000" : "AIR +500", now, 900u);
+            }
+        }
+        if (sf.air_t0) {                                                  /* the trick's arc, 700 ms */
+            uint32_t t = now - sf.air_t0;
+            sf.air = t < 700u ? (int32_t)(t * (700u - t) / 4375u) : 0;
+            if (t >= 700u)
+                sf.air_t0 = 0;
+        }
+        sf.scroll += sf.speed + (sf.tuck ? 3u : 0u);
+        for (i = 0; i < S_NOBJ; i++) {                                    /* objects come at the surfer */
+            if (!sf.o[i].type)
+                continue;
+            sf.o[i].x -= (int32_t)(sf.speed + (sf.tuck ? 3u : 0u));
+            if (sf.o[i].x < -16) {
+                sf.o[i].type = 0;
+                continue;
+            }
+            if (!sf.wiping && !sf.air && sf.o[i].x > S_X - 12 && sf.o[i].x < S_X + 12 &&
+                sf.o[i].h > sf.h - 13 && sf.o[i].h < sf.h + 13) {
+                if (sf.o[i].type == SO_NOTE) {
+                    sf.score += sf.tuck ? 200u : 100u;
+                    sf.o[i].type = 0;
+                } else {                                                  /* a rock: wipeout */
+                    sf.wiping = 1;
+                    sf.wipe_t0 = now;
+                    sf.lives--;
+                    s_say("WIPEOUT!", now, 1400u);
+                }
+            }
+        }
+        if (beat && !sf.wiping) {                                         /* something new on the beat */
+            for (i = 0; i < S_NOBJ && sf.o[i].type; i++) {}
+            if (i < S_NOBJ && s_rand() % 100u < 80u) {
+                sf.o[i].x = 250;
+                sf.o[i].h = (int8_t)(s_rand() % 101u);
+                sf.o[i].type = s_rand() % 100u < 50u ? SO_ROCK : SO_NOTE;
+                if (++sf.spawned % 16u == 0u && sf.speed < 9u) {          /* faster every 16 */
+                    sf.speed++;
+                    s_say("FASTER!", now, 800u);
+                }
+            }
+        }
+        if (sf.wiping && now - sf.wipe_t0 > 1500u) {                      /* back on the board, or out */
+            sf.wiping = 0;
+            for (i = 0; i < S_NOBJ; i++)
+                sf.o[i].type = 0;
+            if (!sf.lives) {
+                sf.over = 1;
+                s_message("WIPED OUT", "G5 AGAIN   HOME QUIT");
+            }
+        }
+        if (!sf.wiping && !sf.over)
+            sf.score += sf.tuck ? 2u : 1u;                                /* distance */
+        if (sf.say && now > sf.say_until)
+            sf.say = 0;
+        s_filter();
+        if (sf.score / 10u != shown_score || sf.lives != shown_lives || sf.say != shown_say) {
+            shown_score = sf.score / 10u;
+            shown_lives = sf.lives;
+            shown_say = sf.say;
+            s_hud();
+        }
+        s_band(now);
+    }
+}
+
+/* the game: the music plays on (the game plays its filter), the keys stop playing notes, the UI waits */
+static void surf_run(void)
+{
+    int16_t filt = song.g[G_FILT];
+    game_on = 1;
+    s_rng ^= fm1_ms * 2654435761u;
+    fm1_input_edges(0);
+    fm1_input_note_edges();
+    fm1_enc_take(panel.enc[EN_K1]);
+    while (s_run() == 0) {}
+    song.g[G_FILT] = filt;                                                /* the filter as it was */
+    game_on = 0;
+    fm1_input_edges(0);
+    fm1_input_note_edges();
+    fm1_enc_take(panel.enc[EN_K1]);
+    lcd_fill(0, 0, 240, 240, C_BLACK);
+    ui.force = 1;
+}
+
+/* main loop: GLO + SAVE held 1 s opens the game */
+static void surf_poll(void)
+{
+    static uint32_t t0;
+    uint32_t both = (1u << panel.btn[B_GLO]) | (1u << panel.btn[B_SAVE]);
+    if ((fm1_in.buttons & both) != both) {
+        t0 = fm1_ms;
+        return;
+    }
+    if (fm1_ms - t0 >= 1000u) {
+        surf_run();
+        t0 = fm1_ms;
+    }
+}

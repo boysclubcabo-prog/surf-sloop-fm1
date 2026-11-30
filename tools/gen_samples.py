@@ -46,6 +46,8 @@ TR = 22050                                   # stored sample rate
 # The other slots are user sets loaded from the web editor.
 CC0_SETS = [("PIANO", "piano"), ("BASS", "oneshot"), ("VIBES", "oneshot"), ("HORNS", "oneshot"),
             ("STRGS", "oneshot"), ("FLUTE", "sus"), ("SCRCH", "oneshot"), ("KIT", "kit")]
+# (fork: the hidden fighting game needed the flash) sets left out, name shown in their place
+REMOVED_SETS = {"STRGS": "EMPTY"}
 MEASURED_TUNING = ()                         # sets recorded off A440 (measured near the named note)
 
 # the preset of each set: name, {SET (filled in), TUNE, BITS, LOOP (filled in), CUT, -, DRV, -}, env, mono,
@@ -350,6 +352,13 @@ class Builder:
         self.sets.append(("PERC", z0, len(self.zones) - z0))
         self.kinds["PERC"] = "kit"
 
+    def empty_set(self, name):
+        """a set kept only for its number: one short silent zone (a few bytes)"""
+        s = [0] * 32
+        off, st = self.add(s, len(s))
+        self.add_set(name, "oneshot", [dict(off=off, n=len(s), ls=len(s), le=len(s), looped=False, sr=TR,
+                                            root16=60 * 16, pred=st[0], idx=st[1], key=None)])
+
     def cc0_set(self, name, kind):
         entries = []
         for k, (_, s, loop, root) in enumerate(cc0_entries(name, kind)):
@@ -466,7 +475,9 @@ def main(out):
     b = Builder()
     if have_cc0:
         for name, kind in CC0_SETS:
-            if kind != "kit":                       # the CC0 KIT feeds the GM kit
+            if name in REMOVED_SETS:                # (fork: its slot stays, so the sets after it keep their numbers)
+                b.empty_set(REMOVED_SETS[name])
+            elif kind != "kit":                     # the CC0 KIT feeds the GM kit
                 b.cc0_set(name, kind)
     b.gm_kit(have_cc0)
     if os.environ.get("FELUCCA_SLICE") == "1":       # SLICE's BREAK: only when that engine is built

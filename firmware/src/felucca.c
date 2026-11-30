@@ -199,4 +199,5 @@ static void ota_commit(const uint8_t *parm)
 #include "recovery.c"        /* early, polled USB updater; no synth or settings */
 #endif
 #include "splash.c"          /* SLOOP boot logo (build/gen/sloop_logo.h) */
+#include "surf.c"            /* the hidden surf game (GLO + SAVE held), surf_data.h */
 #include "main.c"

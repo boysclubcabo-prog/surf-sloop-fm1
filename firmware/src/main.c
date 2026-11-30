@@ -313,6 +313,7 @@ UI_SMALL static void fm1_main(void)
                 fm1_enter_uboot();
             }
         }
+        surf_poll();                                    /* GLO + SAVE held 1 s: FILTER SURFER (surf.c) */
 #if FELUCCA_OTA
         ed_service();                                   /* web editor SysEx */
         ota_service();                                  /* M-UPGRADE handshake */

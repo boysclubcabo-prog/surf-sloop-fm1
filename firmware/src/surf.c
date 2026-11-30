@@ -23,7 +23,7 @@ static struct {
     int32_t h;                               /* height on the face: 0 the trough .. 100 the lip */
     int32_t air;                             /* height above the face in a trick */
     uint32_t air_t0, wipe_t0, score, scroll, spd16, sub, ride_ms, spawned;   /* spd16: px a frame x 16 */
-    uint8_t lives, wiping, tuck, over;
+    uint8_t lives, wiping, tuck, over, steering;
     struct { int32_t x; int8_t h; uint8_t type; } o[S_NOBJ];
     uint32_t beat_at;                        /* the last beat (ms) */
     uint32_t say_until;
@@ -180,7 +180,7 @@ static void s_band(uint32_t now)
             s_dot(S_X + a * r / 6, fy - 10 - (int32_t)((k * 13u) % 9u) * r / 5 + r * r / 40, RGB(240, 250, 255));
         }
     } else {
-        const sanim_t *a = &SANIM[sf.tuck && !sf.air ? SA_TUCK : SA_RIDE];
+        const sanim_t *a = &SANIM[sf.air ? SA_RIDE : sf.tuck ? SA_TUCK : sf.steering ? SA_CARVE : SA_RIDE];
         fr = a->first + (now / a->ms) % a->n;
         s_sprite(fr, S_X, fy);
     }
@@ -318,6 +318,7 @@ static int s_run(void)
             continue;
         }
         sf.tuck = (uint8_t)((keys >> SK_TUCK) & 1u);
+        sf.steering = (uint8_t)(steer != 0);                              /* leans into the turn (CARVE) */
         if (!sf.wiping) {
             sf.h += steer;
             sf.h = sf.h < 0 ? 0 : sf.h > 100 ? 100 : sf.h;

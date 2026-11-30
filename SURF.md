@@ -9,6 +9,8 @@ firmware at a time: install whichever you want to play.
 
 ![Riding, an air trick, a wipeout](docs/surf/screens.png)
 
+![Day, barrel, sunset, night](docs/surf/day-night.png)
+
 ## Play
 
 **Hold GLO + SAVE for 1 second.** Your music keeps playing, and the game plays its filter.
@@ -22,7 +24,9 @@ firmware at a time: install whichever you want to play.
 
 It starts at a good clip and keeps speeding up: more rocks, coming faster, and **your song's tempo rises with it** (up to
 +40 %). Dodge or jump the rocks (three boards), grab the gold notes, go as far as you can and beat your **BEST**
-(kept until the FM-1 is switched off). A wipeout slams the filter shut. F5 after the last board plays again; HOME
+(kept until the FM-1 is switched off). A wipeout slams the filter shut and **tape-stops your music**. Ride high in the pocket for a moment and you get
+**BARRELED**: the wave closes over you, your music gets an echo wash and distance scores triple (out after 3.5 s,
++500). The further you go, the day turns to sunset, then night. F5 after the last board plays again; HOME
 puts the filter and the tempo back as they were.
 
 ## Install

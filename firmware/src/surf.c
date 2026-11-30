@@ -5,7 +5,8 @@
  *   It starts slow and keeps speeding up, and the song's tempo rises with it (up to +40 %). Rocks and gold notes come
  *   in on the beat, more and more rocks. Hit a rock: a wipeout, the filter slams shut, one of three boards lost.
  *   F5 jumps straight up and down, anywhere (over a rock: +200; on the beat: +100). Hold A3 to tuck: faster, double
- *   points. The best score stays until the FM-1 is switched off. HOME quits; the filter and tempo go back as they were.
+ *   points. Ride high in the pocket for a moment: BARREL! (an echo wash, triple points). A wipeout is a tape stop.
+ *   Day turns to sunset then night as you go. The best score stays until the FM-1 is switched off. HOME quits; the filter and tempo go back as they were.
  * Cheap: the sky, the breaking wave, the rocks and the notes are drawn by code; the surfer is RLE (surf_data.h, ~5 KB);
  * one 240 x 124 band is redrawn per frame (20 frames/s), the score only when it changes. */
 #include "surf_data.h"
@@ -24,7 +25,8 @@ static struct {
     int32_t h;                               /* height on the face: 0 the trough .. 100 the lip */
     int32_t air;                             /* height above the face in a trick */
     uint32_t air_t0, wipe_t0, score, scroll, spd16, sub, ride_ms, spawned;   /* spd16: px a frame x 16 */
-    uint8_t lives, wiping, tuck, over;
+    uint8_t lives, wiping, tuck, over, barrel;
+    uint32_t ride_total, pocket_ms, barrel_t0; /* riding time (day -> night); in the pocket; the barrel's start */
     int8_t steering;                         /* turning: +1 up, -1 down, 0 riding straight */
     struct { int32_t x; int8_t h; uint8_t type; } o[S_NOBJ];
     uint32_t beat_at;                        /* the last beat (ms) */
@@ -47,62 +49,114 @@ static uint32_t s_tri(uint32_t x, uint32_t p) { uint32_t m = x % p; return m < p
 #define S_CURL 34                            /* the curl's x: whitewater to the left of it */
 static uint32_t s_hash(uint32_t x, uint32_t y) { uint32_t h = x * 374761393u + y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
 static uint32_t s_cloud;                    /* the clouds' drift (pixels), slow and steady */
+/* day -> sunset -> night as the run goes on: s_tod 0 (day) .. 256 (sunset) .. 512 (night); the colours below are
+ * worked out once a frame (s_palette), the pixels only look them up */
+static uint32_t s_tod;
+enum { C_SKY_T, C_SKY_B, C_CLOUD_L, C_CLOUD_D, C_SEA, C_SEA_L, C_FACE_L, C_FACE_M, C_FACE_D, C_STREAK, C_FOAM,
+       C_FOAM_M, C_FOAM_D, C_TUBE_D, C_TUBE_M, C_TUBE_L, C_SHALLOW, C_SHALLOW_L, C_NCOL };
+static uint16_t S_COL[C_NCOL];
+static const uint32_t S_DAY[C_NCOL] = {0x2270BE, 0x3084CC, 0x96C8EC, 0x70ACDE, 0x126884, 0x288CA0, 0x188CA0, 0x0E7088,
+                                       0x08546C, 0x2EA0B0, 0xF6FCFF, 0xCCE8F6, 0x96CCE4, 0x1C7C90, 0x46B4C0, 0x86E0E0,
+                                       0x1E96AA, 0x78C8D6};
+static const uint32_t S_DUSK[C_NCOL] = {0x5A3C8C, 0xF8965A, 0xFABEC8, 0xDC8C96, 0x3A5478, 0x8C7090, 0x2C7A94, 0x1C5C7C,
+                                        0x10405C, 0xE0A08C, 0xFFE8D8, 0xF0C0B0, 0xC0909C, 0x284E70, 0x5C8CA8, 0xF0B898,
+                                        0x306E8C, 0xC09CA8};
+static const uint32_t S_NIGHT[C_NCOL] = {0x080C24, 0x141C40, 0x3C4060, 0x2C3050, 0x0A1C30, 0x203C58, 0x0E3048, 0x0A2438,
+                                         0x061828, 0x2A5070, 0xB8C8DC, 0x8494B0, 0x5A6888, 0x0C2A40, 0x1C4C68, 0x4C7C98,
+                                         0x0C2C44, 0x40688C};
+static uint32_t s_lerp(uint32_t a, uint32_t b, uint32_t t)                /* 0xRRGGBB, t 0 .. 256 */
+{
+    uint32_t r = ((a >> 16) * (256u - t) + (b >> 16) * t) >> 8, g = (((a >> 8) & 255u) * (256u - t) + ((b >> 8) & 255u) * t) >> 8,
+             bl = ((a & 255u) * (256u - t) + (b & 255u) * t) >> 8;
+    return r << 16 | g << 8 | bl;
+}
+static void s_palette(void)
+{
+    uint32_t k;
+    for (k = 0; k < C_NCOL; k++) {
+        uint32_t c = s_tod < 256u ? s_lerp(S_DAY[k], S_DUSK[k], s_tod) : s_lerp(S_DUSK[k], S_NIGHT[k], s_tod - 256u);
+        S_COL[k] = RGB(c >> 16, (c >> 8) & 255u, c & 255u);
+    }
+}
 static uint16_t sky_px(uint32_t x, uint32_t y)                            /* y: screen row */
 {
     static const uint8_t CX[5] = {40, 104, 168, 210, 70}, CY[5] = {36, 30, 44, 62, 70}, CW[5] = {26, 18, 30, 20, 22};
     uint32_t k;
-    for (k = 0; k < 5u; k++) {                                            /* pixel clouds, stepped */
+    if (s_tod > 300u) {                                                   /* night: the moon, then the stars */
+        int32_t mx = (int32_t)x - 196, my = (int32_t)y - 46;
+        if (mx * mx + my * my < 100)
+            return (mx + 3) * (mx + 3) + (my - 2) * (my - 2) < 6 ? RGB(200, 200, 190) : RGB(240, 238, 220);
+        if (s_tod > 360u && y < 90u && s_hash(x, y) % 211u == 0u)
+            return RGB(230, 232, 255);
+    }
+    for (k = 0; k < 5u; k++) {                                            /* pixel clouds, stepped, drifting */
         int32_t dy = (int32_t)y - CY[k], dx = (int32_t)((x + s_cloud) % 300u) - CX[k];   /* (wraps round) */
         if (dy >= -3 && dy <= 2 && dx > -(int32_t)CW[k] + (dy < 0 ? -dy : dy) * 5 && dx < (int32_t)CW[k] - (dy < 0 ? -dy : dy) * 5)
-            return dy < 0 ? RGB(150, 200, 236) : RGB(112, 172, 222);
+            return dy < 0 ? S_COL[C_CLOUD_L] : S_COL[C_CLOUD_D];
     }
-    return y < 50u ? RGB(34, 112, 190) : RGB(48, 132, 204);
+    return y < 50u ? S_COL[C_SKY_T] : S_COL[C_SKY_B];
 }
-#define S_CURL_Y 64                          /* the curl's centre (band rows) and size */
-#define S_CURL_R 18
+#define S_CURL_Y 66                          /* the curl's centre (band rows) and size */
+#define S_CURL_RX 20
+#define S_CURL_RY 24
 static int32_t crest_at(uint32_t x)                                       /* band row of the wave's top */
 {
     int32_t t;
     if ((int32_t)x <= S_CURL)
-        return 46;
+        return 44;
     t = ((int32_t)x - S_CURL) * 256 / (240 - S_CURL);                     /* 0 .. 256: steep by the curl, then flat */
-    return 46 + 40 * t * (512 - t) / (256 * 256);
+    return 44 + 42 * t * (512 - t) / (256 * 256);
 }
 static uint16_t water_px(uint32_t x, uint32_t yy, int32_t d)              /* the face, d rows under its top */
 {
     if (yy < 110u && (yy % 3u) == 0u && ((x + sf.scroll * 2u + yy * 2u) % 37u) < 3u)
-        return RGB(46, 160, 176);                                         /* streaks rushing along the face */
-    return d < 10 ? RGB(24, 140, 160) : d < 30 ? RGB(14, 112, 136) : RGB(8, 84, 108);
+        return S_COL[C_STREAK];                                           /* streaks rushing along the face */
+    return d < 10 ? S_COL[C_FACE_L] : d < 30 ? S_COL[C_FACE_M] : S_COL[C_FACE_D];
+}
+static uint16_t foam_px(uint32_t n)
+{
+    n &= 255u;
+    return n < 140u ? S_COL[C_FOAM] : n < 205u ? S_COL[C_FOAM_M] : S_COL[C_FOAM_D];
+}
+/* a curling lip as a crescent: inside the outer circle (centre cx, cy, radius R) but outside the inner one (shifted
+ * down and right by sh, radius r): the lip, thick where it throws over (top left), thin where it pours down; inside the
+ * inner circle: the tube. Only the upper-left part (the opening faces down-right, onto the face). 2 lip, 1 tube, 0 out */
+static int s_crescent(int32_t x, int32_t y, int32_t cx, int32_t cy, int32_t R, int32_t r, int32_t sh)
+{
+    int32_t dx = x - cx, dy = y - cy, ix = dx - sh, iy = dy - sh;
+    if (dx * dx + dy * dy >= R * R || (dx > 0 && dy > 0) || dy > R / 3)
+        return 0;
+    return ix * ix + iy * iy < r * r ? 1 : 2;
 }
 static uint16_t wave_px(uint32_t x, uint32_t yy)
 {
-    int32_t c = crest_at(x), d = (int32_t)yy - c, dx = (int32_t)x - S_CURL, dy = (int32_t)yy - S_CURL_Y;
-    int32_t r2 = dx * dx + dy * dy, top;
+    int32_t c = crest_at(x), d = (int32_t)yy - c, dx = (int32_t)x - S_CURL, top;
     uint32_t n = s_hash(x + sf.scroll, yy);
-    if (r2 < S_CURL_R * S_CURL_R && dy < 8 && !(dx > 2 && dy > 0)) {        /* the curl: a lip pouring over a tube */
-        if (r2 > (S_CURL_R - 6) * (S_CURL_R - 6))                         /* (open to the right, toward the surfer) */
-            return (n & 7u) < 2u ? RGB(196, 232, 246) : RGB(246, 252, 255);
-        return dx < -4 ? RGB(40, 170, 186) : (n & 15u) < 3u ? RGB(130, 226, 226) : RGB(76, 200, 208);
+    {   /* the curl: a crescent lip throwing over a tube (dark deep in, light toward its mouth) */
+        int k = s_crescent((int32_t)x, (int32_t)yy, S_CURL + 4, S_CURL_Y - 4, 22, 17, 5);
+        if (k == 2)
+            return (n & 7u) < 2u ? S_COL[C_FOAM_M] : S_COL[C_FOAM];
+        if (k == 1)
+            return dx < -6 ? S_COL[C_TUBE_D] : dx < 4 ? S_COL[C_TUBE_M] : ((n & 15u) < 3u ? S_COL[C_FOAM_M] : S_COL[C_TUBE_L]);
     }
-    if (dx < -6) {                                                        /* the whitewater, billowing */
-        top = 44 + (int32_t)s_tri(x * 2u + sf.scroll / 3u, 28u) / 3 - (int32_t)((n >> 8) & 3u);
+    if (dx < -8) {                                                        /* the whitewater, billowing */
+        top = 46 + (int32_t)s_tri(x * 2u + sf.scroll / 3u, 28u) / 3 - (int32_t)((n >> 8) & 3u);
         if ((int32_t)yy >= top) {                                         /* thins out into the water below */
-            uint32_t f = n & 255u;
-            if (yy > 86u && f < (yy - 86u) * 9u)
-                return water_px(x, yy, (int32_t)yy - 46);
-            return f < 140u ? RGB(246, 252, 255) : f < 205u ? RGB(204, 232, 246) : RGB(150, 204, 228);
+            if (yy > 88u && (n & 255u) < (yy - 88u) * 9u)
+                return water_px(x, yy, (int32_t)yy - 44);
+            return foam_px(n);
         }
         if ((int32_t)yy > top - 10 && (n & 255u) < (uint32_t)(30 - (top - (int32_t)yy) * 3))
-            return RGB(244, 252, 255);                                    /* its spray */
+            return S_COL[C_FOAM];                                         /* its spray */
     } else if (d >= 0) {
         if (d < 4)                                                        /* the lip along the face, white */
-            return (n & 7u) < 2u ? RGB(196, 232, 246) : RGB(246, 252, 255);
+            return (n & 7u) < 2u ? S_COL[C_FOAM_M] : S_COL[C_FOAM];
         return water_px(x, yy, d);
     } else if (dx < 70 && d > -12 && (n & 255u) < (uint32_t)(40 - dx / 2 + d * 3)) {
-        return RGB(244, 252, 255);                                        /* spray off the lip */
+        return S_COL[C_FOAM];                                             /* spray off the lip */
     }
     if (yy >= S_HORIZON)                                                  /* the flat sea behind */
-        return ((x * 3u + yy * 17u + sf.scroll / 4u) % 29u) < 2u ? RGB(40, 140, 160) : RGB(18, 104, 132);
+        return ((x * 3u + yy * 17u + sf.scroll / 4u) % 29u) < 2u ? S_COL[C_SEA_L] : S_COL[C_SEA];
     return sky_px(x, S_BAND_Y + yy);
 }
 
@@ -174,6 +228,14 @@ static void s_band(uint32_t now)
     for (i = 0; i < S_NOBJ; i++)
         if (sf.o[i].type)
             s_object(sf.o[i].x, sf.o[i].h, sf.o[i].type);
+    if (sf.barrel) {                                                      /* the tube round him (behind) */
+        int32_t xx, yy, cx = S_X - 4, cy = fy - 26;
+        for (yy = cy - 52; yy <= fy + 2; yy++)
+            for (xx = S_CURL; xx <= S_X + 40; xx++)
+                if (yy >= 0 && yy < (int32_t)S_BAND_H && s_crescent(xx, yy, cx, cy, 52, 44, 8) == 1)
+                    cv_px[yy * 240 + xx] = swap16(xx < S_X - 24 ? S_COL[C_TUBE_D] : xx < S_X + 8 ? S_COL[C_TUBE_M]
+                                                                                       : S_COL[C_TUBE_L]);
+    }
     if (sf.wiping) {                                                      /* tumbling and sinking, spray around */
         uint32_t t = now - sf.wipe_t0, k;
         fr = SANIM[SA_SPIN].first + (t / 80u) % SANIM[SA_SPIN].n;
@@ -188,6 +250,14 @@ static void s_band(uint32_t now)
                                   sf.tuck ? SA_TUCK : SA_RIDE];
         fr = a->first + (now / a->ms) % a->n;
         s_sprite(fr, S_X, fy);
+    }
+    if (sf.barrel) {                                                      /* the lip pouring over him (in front) */
+        int32_t xx, yy, cx = S_X - 4, cy = fy - 26;
+        for (yy = cy - 52; yy <= fy + 2; yy++)
+            for (xx = S_CURL; xx <= S_X + 52; xx++)
+                if (yy >= 0 && yy < (int32_t)S_BAND_H && xx < 240 && s_crescent(xx, yy, cx, cy, 52, 44, 8) == 2)
+                    cv_px[yy * 240 + xx] = swap16((s_hash((uint32_t)xx + sf.scroll, (uint32_t)yy) & 7u) < 2u ? S_COL[C_FOAM_M]
+                                                                                                      : S_COL[C_FOAM]);
     }
     cv_blit(0, S_BAND_Y);
 }
@@ -240,9 +310,9 @@ static void s_static(void)
     for (y = 0; y < 86u; y++)
         for (x = 0; x < 240u; x++) {
             uint32_t sy = 154u + y, n = s_hash(x, sy);
-            uint16_t c = sy < 176u ? RGB(8, 84, 108)
-                         : sy < 184u ? ((n & 255u) < 170u ? RGB(246, 252, 255) : RGB(190, 226, 242))
-                         : ((x + sy * 5u) % 23u) < 2u ? RGB(120, 200, 214) : RGB(30, 150, 170);
+            uint16_t c = sy < 176u ? S_COL[C_FACE_D]
+                         : sy < 184u ? ((n & 255u) < 170u ? S_COL[C_FOAM] : S_COL[C_FOAM_M])
+                         : ((x + sy * 5u) % 23u) < 2u ? S_COL[C_SHALLOW_L] : S_COL[C_SHALLOW];
             cv_px[y * 240u + x] = swap16(c);
         }
     cv_blit(0, 154);
@@ -250,7 +320,7 @@ static void s_static(void)
 
 static void s_message(const char *a, const char *b)
 {
-    cv_begin(240, 40, RGB(30, 150, 170));
+    cv_begin(240, 40, S_COL[C_SHALLOW]);
     cv_text(120 - text_w(&FONT_L, a) / 2, 0, &FONT_L, a, RGB(255, 210, 60));
     if (b)
         cv_text(120 - text_w(&FONT_S, b) / 2, 26, &FONT_S, b, RGB(240, 250, 255));
@@ -287,6 +357,9 @@ static int s_run(void)
     sf.lives = 3;
     sf.spd16 = S_SPD_START;
     song.g[G_BPM] = s_base_bpm;                                           /* a new run: the song's own tempo */
+    punch.req = -1;
+    s_tod = 0;
+    s_palette();
     s_static();
     s_message("FILTER SURFER", "F3 UP  G5 DOWN  F5 JUMP");
     for (;;) {
@@ -383,6 +456,9 @@ static int s_run(void)
                     sf.o[i].type = 0;
                 } else {                                                  /* a rock: wipeout */
                     sf.wiping = 1;
+                    sf.barrel = 0;
+                    sf.pocket_ms = 0;
+                    punch.req = PX_STOP;                                  /* the music grinds to a halt (a tape stop) */
                     sf.wipe_t0 = now;
                     sf.lives--;
                     s_say("WIPEOUT!", now, 1400u);
@@ -403,6 +479,7 @@ static int s_run(void)
         }
         if (sf.wiping && now - sf.wipe_t0 > 1500u) {                      /* back on the board, or out */
             sf.wiping = 0;
+            punch.req = -1;                                               /* and springs back */
             for (i = 0; i < S_NOBJ; i++)
                 sf.o[i].type = 0;
             if (!sf.lives) {
@@ -417,9 +494,44 @@ static int s_run(void)
             }
         }
         if (!sf.wiping && !sf.over)
-            sf.score += (sf.spd16 >> 4) * (sf.tuck ? 2u : 1u);            /* distance: worth more the faster */
+            sf.score += (sf.spd16 >> 4) * (sf.tuck ? 2u : 1u) * (sf.barrel ? 3u : 1u);   /* distance: more the faster */
         if (sf.say && now > sf.say_until)
             sf.say = 0;
+        if (!sf.wiping && !sf.over) {
+            uint32_t tod;
+            sf.ride_total += S_FRAME_MS;                                  /* day for 30 s, then to night over 60 s */
+            tod = sf.ride_total < 30000u ? 0u : (sf.ride_total - 30000u) * 512u / 60000u;
+            tod = tod > 512u ? 512u : tod;
+            if (tod >= s_tod + 8u || (tod == 512u && s_tod != 512u)) {
+                s_tod = tod;
+                s_palette();
+                s_static();                                               /* the parts drawn once, in the new light */
+            }
+            /* the barrel: ride high in the pocket for 1.2 s and the wave closes over you: an echo wash on the music,
+             * triple distance points; out after 3.5 s (+500), or when you leave the pocket */
+            if (!sf.air && sf.h >= 60 && sf.h <= 92) {
+                sf.pocket_ms += S_FRAME_MS;
+                if (!sf.barrel && sf.pocket_ms >= 1200u) {
+                    sf.barrel = 1;
+                    sf.barrel_t0 = now;
+                    punch.req = PX_ECHO;
+                    s_say("BARREL!", now, 900u);
+                }
+            } else {
+                sf.pocket_ms = 0;
+                if (sf.barrel) {
+                    sf.barrel = 0;
+                    punch.req = -1;
+                }
+            }
+            if (sf.barrel && now - sf.barrel_t0 > 3500u) {
+                sf.barrel = 0;
+                sf.pocket_ms = 0;
+                punch.req = -1;
+                sf.score += 500u;
+                s_say("SPIT OUT +500", now, 900u);
+            }
+        }
         s_filter();
         if (sf.score / 10u != shown_score || sf.lives != shown_lives || sf.say != shown_say) {
             shown_score = sf.score / 10u;
@@ -444,6 +556,8 @@ static void surf_run(void)
     while (s_run() == 0) {}
     song.g[G_FILT] = filt;                                                /* the filter and the tempo as they were */
     song.g[G_BPM] = s_base_bpm;
+    punch.req = -1;                                                       /* no tape stop or echo left on */
+    s_tod = 0;
     game_on = 0;
     fm1_input_edges(0);
     fm1_input_note_edges();

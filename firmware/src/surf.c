@@ -17,8 +17,8 @@
 #define S_X 72                               /* the surfer's place: in the pocket, ahead of the curl */
 #define S_NOBJ 6
 enum { SK_UP = 0, SK_TUCK = 4, SK_TRICK = 24, SK_DOWN = 26 };     /* note keys: F3 (lowest), A3, F5, G5 (highest) */
-#define S_KEY_STEP 16                        /* height a frame while F3 / G5 is held: the face in ~0.3 s */
-#define S_KNOB_STEP 9                        /* height per KNOB 1 detent */
+#define S_KEY_STEP 26                        /* height a frame while F3 / G5 is held: the face in ~0.2 s */
+#define S_KNOB_STEP 14                       /* height per KNOB 1 detent */
 enum { SO_ROCK = 1, SO_NOTE = 2 };
 
 static struct {
@@ -28,6 +28,7 @@ static struct {
     uint8_t lives, wiping, tuck, over, barrel;
     uint32_t ride_total, pocket_ms, barrel_t0; /* riding time (day -> night); in the pocket; the barrel's start */
     int8_t steering;                         /* turning: +1 up, -1 down, 0 riding straight */
+    uint32_t pose_until;                     /* the turn's pose holds until (ms) */
     struct { int32_t x; int8_t h; uint8_t type; } o[S_NOBJ];
     uint32_t beat_at;                        /* the last beat (ms) */
     uint32_t say_until;
@@ -218,7 +219,7 @@ static void s_object(int32_t x, int32_t h, uint32_t type)
 /* one frame of the band: the wave, the objects, the surfer (riding, tucking, spinning in the air, or wiping out) */
 static void s_band(uint32_t now)
 {
-    s_cloud = now / 160u;                                                 /* ~6 px a second, whatever the speed */
+    s_cloud = now / 45u;                                                  /* ~22 px a second across the sky */
     uint32_t x, y, i, fr;
     int32_t fy = feet_y(sf.h) - sf.air;
     cv_begin(240, S_BAND_H, 0);
@@ -247,7 +248,7 @@ static void s_band(uint32_t now)
         }
     } else {
         const sanim_t *a = &SANIM[sf.air ? SA_RIDE : sf.steering > 0 ? SA_UP : sf.steering < 0 ? SA_DOWN :
-                                  sf.tuck ? SA_TUCK : SA_RIDE];
+                                  sf.tuck ? SA_TUCK : SA_RIDE];       /* UP only going up, DOWN only going down */
         fr = a->first + (now / a->ms) % a->n;
         s_sprite(fr, S_X, fy);
     }
@@ -396,7 +397,16 @@ static int s_run(void)
             continue;
         }
         sf.tuck = (uint8_t)((keys >> SK_TUCK) & 1u);
-        sf.steering = (int8_t)(steer > 0 ? 1 : steer < 0 ? -1 : 0);      /* the turn's pose: UP or DOWN */
+        {   /* the turn's pose, only while he really moves: UP going up, DOWN going down (a knob detent holds it
+             * 150 ms, so it does not flicker); still at the top or bottom, or not steering: the ride */
+            int8_t dir = (int8_t)(steer > 0 && sf.h < 100 ? 1 : steer < 0 && sf.h > 0 ? -1 : 0);
+            if (dir) {
+                sf.steering = dir;
+                sf.pose_until = now + 150u;
+            } else if (now >= sf.pose_until) {
+                sf.steering = 0;
+            }
+        }
         if (!sf.wiping) {
             sf.h += steer;
             sf.h = sf.h < 0 ? 0 : sf.h > 100 ? 100 : sf.h;

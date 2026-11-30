@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* FILTER SURFER, the hidden surf game: hold GLO + SAVE for 1 s. Your SLOOP music keeps playing and the game plays it:
- *   KNOB 1, or F3 (the lowest key) up / G5 (the highest) down, moves the surfer up and down the wave face, and the master DJ filter (G_FILT) with
+ *   KNOB 1, or F3 (the lowest key) up / G3 (the lowest G) down, moves the surfer up and down the wave face, and the master DJ filter (G_FILT) with
  *   him: low in the trough the music closes into a low-pass (under water), up at the lip it opens into a high-pass.
  *   It starts slow and keeps speeding up, and the song's tempo rises with it (up to +40 %). Rocks and gold notes come
  *   in on the beat, more and more rocks. Hit a rock: a wipeout, the filter slams shut, one of three boards lost.
@@ -16,7 +16,7 @@
 #define S_BAND_H 124u
 #define S_X 72                               /* the surfer's place: in the pocket, ahead of the curl */
 #define S_NOBJ 6
-enum { SK_UP = 0, SK_TUCK = 4, SK_TRICK = 24, SK_DOWN = 26 };     /* note keys: F3 (lowest), A3, F5, G5 (highest) */
+enum { SK_UP = 0, SK_DOWN = 2, SK_TUCK = 4, SK_TRICK = 24 };      /* note keys: F3 (lowest), G3 (lowest G), A3, F5 */
 #define S_KEY_STEP 26                        /* height a frame while F3 / G5 is held: the face in ~0.2 s */
 #define S_KNOB_STEP 14                       /* height per KNOB 1 detent */
 enum { SO_ROCK = 1, SO_NOTE = 2 };
@@ -362,7 +362,7 @@ static int s_run(void)
     s_tod = 0;
     s_palette();
     s_static();
-    s_message("FILTER SURFER", "F3 UP  G5 DOWN  F5 JUMP");
+    s_message("FILTER SURFER", "F3 UP  G3 DOWN  F5 JUMP");
     for (;;) {
         uint32_t keys = fm1_in.notes, nedge, ob, i, beat = 0;
         int32_t steer;

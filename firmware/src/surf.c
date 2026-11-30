@@ -46,12 +46,13 @@ static uint32_t s_tri(uint32_t x, uint32_t p) { uint32_t m = x % p; return m < p
 #define S_HORIZON 66                         /* band rows */
 #define S_CURL 34                            /* the curl's x: whitewater to the left of it */
 static uint32_t s_hash(uint32_t x, uint32_t y) { uint32_t h = x * 374761393u + y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
+static uint32_t s_cloud;                    /* the clouds' drift (pixels), slow and steady */
 static uint16_t sky_px(uint32_t x, uint32_t y)                            /* y: screen row */
 {
     static const uint8_t CX[5] = {40, 104, 168, 210, 70}, CY[5] = {36, 30, 44, 62, 70}, CW[5] = {26, 18, 30, 20, 22};
     uint32_t k;
     for (k = 0; k < 5u; k++) {                                            /* pixel clouds, stepped */
-        int32_t dy = (int32_t)y - CY[k], dx = (int32_t)x - CX[k];
+        int32_t dy = (int32_t)y - CY[k], dx = (int32_t)((x + s_cloud) % 300u) - CX[k];   /* (wraps round) */
         if (dy >= -3 && dy <= 2 && dx > -(int32_t)CW[k] + (dy < 0 ? -dy : dy) * 5 && dx < (int32_t)CW[k] - (dy < 0 ? -dy : dy) * 5)
             return dy < 0 ? RGB(150, 200, 236) : RGB(112, 172, 222);
     }
@@ -163,6 +164,7 @@ static void s_object(int32_t x, int32_t h, uint32_t type)
 /* one frame of the band: the wave, the objects, the surfer (riding, tucking, spinning in the air, or wiping out) */
 static void s_band(uint32_t now)
 {
+    s_cloud = now / 160u;                                                 /* ~6 px a second, whatever the speed */
     uint32_t x, y, i, fr;
     int32_t fy = feet_y(sf.h) - sf.air;
     cv_begin(240, S_BAND_H, 0);

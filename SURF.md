@@ -16,12 +16,14 @@ firmware at a time: install whichever you want to play.
 | | |
 |---|---|
 | F3 (the lowest key) / G5 (the highest), or KNOB 1 | ride up / down the wave: low = a muffled low-pass, high = a bright high-pass |
-| F5, at the lip | air trick (a spin): +500, **+1000 on the beat** |
+| F5 | jump straight up and down, anywhere: over a rock **+200**, on the beat **+100** |
 | A3, held | tuck: faster, double points |
 | HOME | quit (the filter goes back as it was) |
 
-Dodge the rocks (three boards), grab the gold notes. Rocks and notes come in on the beat; it speeds up every
-16. A wipeout slams the filter shut. F5 after the last board plays again.
+It starts slow and keeps speeding up: more rocks, coming faster, and **your song's tempo rises with it** (up to
++40 %). Dodge or jump the rocks (three boards), grab the gold notes, go as far as you can and beat your **BEST**
+(kept until the FM-1 is switched off). A wipeout slams the filter shut. F5 after the last board plays again; HOME
+puts the filter and the tempo back as they were.
 
 ## Install
 

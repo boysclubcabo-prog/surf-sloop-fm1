@@ -2,9 +2,10 @@
 /* FILTER SURFER, the hidden surf game: hold GLO + SAVE for 1 s. Your SLOOP music keeps playing and the game plays it:
  *   KNOB 1, or F3 (the lowest key) up / G5 (the highest) down, moves the surfer up and down the wave face, and the master DJ filter (G_FILT) with
  *   him: low in the trough the music closes into a low-pass (under water), up at the lip it opens into a high-pass.
- *   Rocks and gold notes come in on the beat (the song's clock when it plays, else its BPM). Hit a rock: a wipeout,
- *   the filter slams shut, one of three boards lost. Gold notes score. At the lip, F5 launches an air trick (a spin):
- *   on the beat it scores double. Hold A3 to tuck: faster, double points. HOME quits; the filter goes back as it was.
+ *   It starts slow and keeps speeding up, and the song's tempo rises with it (up to +40 %). Rocks and gold notes come
+ *   in on the beat, more and more rocks. Hit a rock: a wipeout, the filter slams shut, one of three boards lost.
+ *   F5 jumps straight up and down, anywhere (over a rock: +200; on the beat: +100). Hold A3 to tuck: faster, double
+ *   points. The best score stays until the FM-1 is switched off. HOME quits; the filter and tempo go back as they were.
  * Cheap: the sky, the breaking wave, the rocks and the notes are drawn by code; the surfer is RLE (surf_data.h, ~5 KB);
  * one 240 x 124 band is redrawn per frame (20 frames/s), the score only when it changes. */
 #include "surf_data.h"
@@ -21,7 +22,7 @@ enum { SO_ROCK = 1, SO_NOTE = 2 };
 static struct {
     int32_t h;                               /* height on the face: 0 the trough .. 100 the lip */
     int32_t air;                             /* height above the face in a trick */
-    uint32_t air_t0, wipe_t0, score, scroll, speed, spawned;
+    uint32_t air_t0, wipe_t0, score, scroll, spd16, sub, ride_ms, spawned;   /* spd16: px a frame x 16 */
     uint8_t lives, wiping, tuck, over;
     struct { int32_t x; int8_t h; uint8_t type; } o[S_NOBJ];
     uint32_t beat_at;                        /* the last beat (ms) */
@@ -29,6 +30,10 @@ static struct {
     const char *say;
 } sf;
 
+static uint32_t s_best;                     /* the record, until the FM-1 is switched off */
+static int16_t s_base_bpm;                   /* the song's tempo when the game opened (it rises with the speed) */
+#define S_SPD_START 32u                      /* 2 px a frame: a slow start */
+#define S_SPD_MAX 176u                       /* 11 px a frame */
 static uint32_t s_rng = 0x9E3779B9u;
 static uint32_t s_rand(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
 static uint32_t s_tri(uint32_t x, uint32_t p) { uint32_t m = x % p; return m < p / 2u ? m : p - m; }
@@ -175,7 +180,7 @@ static void s_band(uint32_t now)
             s_dot(S_X + a * r / 6, fy - 10 - (int32_t)((k * 13u) % 9u) * r / 5 + r * r / 40, RGB(240, 250, 255));
         }
     } else {
-        const sanim_t *a = &SANIM[sf.air ? SA_SPIN : sf.tuck ? SA_TUCK : SA_RIDE];
+        const sanim_t *a = &SANIM[sf.tuck && !sf.air ? SA_TUCK : SA_RIDE];
         fr = a->first + (now / a->ms) % a->n;
         s_sprite(fr, S_X, fy);
     }
@@ -200,8 +205,21 @@ static void s_hud(void)
             for (x = 0; x < 14u; x++)
                 cv_px[y * 240u + 186u + i * 18u + x] = swap16(i < sf.lives ? RGB(250, 200, 80) : RGB(60, 50, 70));
     }
-    if (sf.say)
+    if (sf.say) {
         cv_text(120 - text_w(&FONT_S, sf.say) / 2, 4, &FONT_S, sf.say, RGB(240, 250, 255));
+    } else {                                                              /* BEST, the record to beat */
+        char t[16] = "BEST ";
+        uint32_t m = s_best, k = 0;
+        char d[11];
+        do {
+            d[k++] = (char)('0' + m % 10u);
+            m /= 10u;
+        } while (m && k < 10u);
+        for (i = 0; i < k; i++)
+            t[5 + i] = d[k - 1u - i];
+        t[5 + k] = 0;
+        cv_text(120 - text_w(&FONT_S, t) / 2, 4, &FONT_S, t, RGB(150, 170, 200));
+    }
     cv_blit(0, 0);
 }
 
@@ -262,9 +280,10 @@ static int s_run(void)
     memset(&sf, 0, sizeof sf);
     sf.h = 55;
     sf.lives = 3;
-    sf.speed = 4;
+    sf.spd16 = S_SPD_START;
+    song.g[G_BPM] = s_base_bpm;                                           /* a new run: the song's own tempo */
     s_static();
-    s_message("FILTER SURFER", "F3 UP  G5 DOWN  F5 TRICK");
+    s_message("FILTER SURFER", "F3 UP  G5 DOWN  F5 JUMP");
     for (;;) {
         uint32_t keys = fm1_in.notes, nedge, ob, i, beat = 0;
         int32_t steer;
@@ -292,7 +311,7 @@ static int s_run(void)
         }
         if (beat)
             sf.beat_at = now;
-        if (sf.over) {                                                    /* game over: G5 again */
+        if (sf.over) {                                                    /* game over: F5 again */
             if ((nedge >> SK_TRICK) & 1u || ob & (1u << panel.btn[B_PLAY]))
                 return 0;
             s_band(now);
@@ -302,30 +321,56 @@ static int s_run(void)
         if (!sf.wiping) {
             sf.h += steer;
             sf.h = sf.h < 0 ? 0 : sf.h > 100 ? 100 : sf.h;
-            if ((nedge >> SK_TRICK) & 1u && !sf.air_t0 && sf.h >= 80) {   /* off the lip */
+            if ((nedge >> SK_TRICK) & 1u && !sf.air_t0) {                 /* F5: a straight jump, anywhere */
                 int on_beat = now - sf.beat_at < 140u || (60000u / (uint32_t)(song.g[G_BPM] ? song.g[G_BPM] : 120)) -
                                                           (now - sf.beat_at) < 140u;
                 sf.air_t0 = now;
-                sf.score += on_beat ? 1000u : 500u;
-                s_say(on_beat ? "BEAT! +1000" : "AIR +500", now, 900u);
+                if (on_beat) {
+                    sf.score += 100u;
+                    s_say("BEAT JUMP +100", now, 700u);
+                }
             }
         }
-        if (sf.air_t0) {                                                  /* the trick's arc, 700 ms */
+        if (sf.air_t0) {                                                  /* up and down, 650 ms, ~34 px */
             uint32_t t = now - sf.air_t0;
-            sf.air = t < 700u ? (int32_t)(t * (700u - t) / 5100u) : 0;
-            if (t >= 700u)
+            sf.air = t < 650u ? (int32_t)(t * (650u - t) / 3100u) : 0;
+            if (t >= 650u)
                 sf.air_t0 = 0;
         }
-        sf.scroll += sf.speed + (sf.tuck ? 3u : 0u);
+        {   /* the speed: a slow start, then faster the longer you ride; the song's tempo rises with it */
+            uint32_t px;
+            if (!sf.wiping && (sf.ride_ms += S_FRAME_MS) >= 300u) {
+                sf.ride_ms = 0;
+                if (sf.spd16 < S_SPD_MAX && ++sf.spd16 % 32u == 0u)
+                    s_say("FASTER!", now, 700u);
+            }
+            if (s_base_bpm > 0) {
+                int32_t bpm = s_base_bpm + s_base_bpm * (int32_t)(sf.spd16 - S_SPD_START) * 40 /
+                                               (100 * (int32_t)(S_SPD_MAX - S_SPD_START));
+                song.g[G_BPM] = (int16_t)(bpm > 240 ? 240 : bpm);
+            }
+            sf.sub += sf.spd16 + (sf.tuck ? 48u : 0u);
+            px = sf.sub >> 4;
+            sf.sub &= 15u;
+            sf.scroll += px;
+            for (i = 0; i < S_NOBJ; i++)
+                if (sf.o[i].type) {
+                    int32_t before = sf.o[i].x;
+                    sf.o[i].x -= (int32_t)px;
+                    if (sf.o[i].type == SO_ROCK && sf.air >= 8 && before >= S_X && sf.o[i].x < S_X) {
+                        sf.score += 200u;                                 /* jumped clean over it */
+                        s_say("CLEARED +200", now, 600u);
+                    }
+                }
+        }
         for (i = 0; i < S_NOBJ; i++) {                                    /* objects come at the surfer */
             if (!sf.o[i].type)
                 continue;
-            sf.o[i].x -= (int32_t)(sf.speed + (sf.tuck ? 3u : 0u));
             if (sf.o[i].x < -16) {
                 sf.o[i].type = 0;
                 continue;
             }
-            if (!sf.wiping && !sf.air && sf.o[i].x > S_X - 12 && sf.o[i].x < S_X + 12 &&
+            if (!sf.wiping && sf.air < 8 && sf.o[i].x > S_X - 12 && sf.o[i].x < S_X + 12 &&
                 sf.o[i].h > sf.h - 13 && sf.o[i].h < sf.h + 13) {
                 if (sf.o[i].type == SO_NOTE) {
                     sf.score += sf.tuck ? 200u : 100u;
@@ -338,15 +383,15 @@ static int s_run(void)
                 }
             }
         }
-        if (beat && !sf.wiping) {                                         /* something new on the beat */
-            for (i = 0; i < S_NOBJ && sf.o[i].type; i++) {}
-            if (i < S_NOBJ && s_rand() % 100u < 80u) {
-                sf.o[i].x = 250;
-                sf.o[i].h = (int8_t)(s_rand() % 101u);
-                sf.o[i].type = s_rand() % 100u < 50u ? SO_ROCK : SO_NOTE;
-                if (++sf.spawned % 16u == 0u && sf.speed < 9u) {          /* faster every 16 */
-                    sf.speed++;
-                    s_say("FASTER!", now, 800u);
+        if (beat && !sf.wiping) {                     /* something new on the beat: more, and more rocks, as it speeds up */
+            uint32_t pace = (sf.spd16 - S_SPD_START) * 100u / (S_SPD_MAX - S_SPD_START), k;   /* 0 .. 100 */
+            for (k = 0; k < (pace > 50u ? 2u : 1u); k++) {
+                for (i = 0; i < S_NOBJ && sf.o[i].type; i++) {}
+                if (i < S_NOBJ && s_rand() % 100u < 60u + pace * 35u / 100u) {
+                    sf.o[i].x = 250 + (int32_t)k * 70;
+                    sf.o[i].h = (int8_t)(s_rand() % 101u);
+                    sf.o[i].type = s_rand() % 100u < 35u + pace * 40u / 100u ? SO_ROCK : SO_NOTE;
+                    sf.spawned++;
                 }
             }
         }
@@ -356,11 +401,17 @@ static int s_run(void)
                 sf.o[i].type = 0;
             if (!sf.lives) {
                 sf.over = 1;
-                s_message("WIPED OUT", "F5 AGAIN   HOME QUIT");
+                if (sf.score > s_best) {
+                    s_best = sf.score;
+                    s_message("NEW RECORD!", "F5 AGAIN   HOME QUIT");
+                } else {
+                    s_message("WIPED OUT", "F5 AGAIN   HOME QUIT");
+                }
+                s_hud();
             }
         }
         if (!sf.wiping && !sf.over)
-            sf.score += sf.tuck ? 2u : 1u;                                /* distance */
+            sf.score += (sf.spd16 >> 4) * (sf.tuck ? 2u : 1u);            /* distance: worth more the faster */
         if (sf.say && now > sf.say_until)
             sf.say = 0;
         s_filter();
@@ -378,13 +429,15 @@ static int s_run(void)
 static void surf_run(void)
 {
     int16_t filt = song.g[G_FILT];
+    s_base_bpm = song.g[G_BPM];
     game_on = 1;
     s_rng ^= fm1_ms * 2654435761u;
     fm1_input_edges(0);
     fm1_input_note_edges();
     fm1_enc_take(panel.enc[EN_K1]);
     while (s_run() == 0) {}
-    song.g[G_FILT] = filt;                                                /* the filter as it was */
+    song.g[G_FILT] = filt;                                                /* the filter and the tempo as they were */
+    song.g[G_BPM] = s_base_bpm;
     game_on = 0;
     fm1_input_edges(0);
     fm1_input_note_edges();

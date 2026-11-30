@@ -15,13 +15,13 @@ firmware at a time: install whichever you want to play.
 
 | | |
 |---|---|
-| KNOB 1 (or F3 down / G3 up) | ride down and up the wave: low = a muffled low-pass, high = a bright high-pass |
-| G5, at the lip | air trick (a spin): +500, **+1000 on the beat** |
+| F3 (the lowest key) / G5 (the highest), or KNOB 1 | ride up / down the wave: low = a muffled low-pass, high = a bright high-pass |
+| F5, at the lip | air trick (a spin): +500, **+1000 on the beat** |
 | A3, held | tuck: faster, double points |
 | HOME | quit (the filter goes back as it was) |
 
 Dodge the rocks (three boards), grab the gold notes. Rocks and notes come in on the beat; it speeds up every
-16. A wipeout slams the filter shut. G5 after the last board plays again.
+16. A wipeout slams the filter shut. F5 after the last board plays again.
 
 ## Install
 

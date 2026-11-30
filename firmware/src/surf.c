@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* FILTER SURFER, the hidden surf game: hold GLO + SAVE for 1 s. Your SLOOP music keeps playing and the game plays it:
- *   KNOB 1 (or F3 down / G3 up) moves the surfer down and up the wave face, and the master DJ filter (G_FILT) with
+ *   KNOB 1, or F3 (the lowest key) up / G5 (the highest) down, moves the surfer up and down the wave face, and the master DJ filter (G_FILT) with
  *   him: low in the trough the music closes into a low-pass (under water), up at the lip it opens into a high-pass.
  *   Rocks and gold notes come in on the beat (the song's clock when it plays, else its BPM). Hit a rock: a wipeout,
- *   the filter slams shut, one of three boards lost. Gold notes score. At the lip, G5 launches an air trick (a spin):
+ *   the filter slams shut, one of three boards lost. Gold notes score. At the lip, F5 launches an air trick (a spin):
  *   on the beat it scores double. Hold A3 to tuck: faster, double points. HOME quits; the filter goes back as it was.
  * Cheap: the sky, the breaking wave, the rocks and the notes are drawn by code; the surfer is RLE (surf_data.h, ~5 KB);
  * one 240 x 124 band is redrawn per frame (20 frames/s), the score only when it changes. */
@@ -14,7 +14,8 @@
 #define S_BAND_H 124u
 #define S_X 72                               /* the surfer's place: in the pocket, ahead of the curl */
 #define S_NOBJ 6
-enum { SK_DOWN = 0, SK_UP = 2, SK_TUCK = 4, SK_TRICK = 26 };      /* note keys: F3, G3, A3, G5 */
+enum { SK_UP = 0, SK_TUCK = 4, SK_TRICK = 24, SK_DOWN = 26 };     /* note keys: F3 (lowest), A3, F5, G5 (highest) */
+#define S_KEY_STEP 7                         /* height a frame while F3 / G5 is held (KNOB 1: 4 a detent) */
 enum { SO_ROCK = 1, SO_NOTE = 2 };
 
 static struct {
@@ -263,7 +264,7 @@ static int s_run(void)
     sf.lives = 3;
     sf.speed = 4;
     s_static();
-    s_message("FILTER SURFER", "KNOB 1   G5 TRICK   A3 TUCK");
+    s_message("FILTER SURFER", "F3 UP  G5 DOWN  F5 TRICK");
     for (;;) {
         uint32_t keys = fm1_in.notes, nedge, ob, i, beat = 0;
         int32_t steer;
@@ -279,7 +280,7 @@ static int s_run(void)
         ob = acc;
         acc = 0;
         nedge = fm1_input_note_edges();
-        steer = panel_enc(EN_K1) * 4 + (((keys >> SK_UP) & 1u) ? 3 : 0) - (((keys >> SK_DOWN) & 1u) ? 3 : 0);
+        steer = panel_enc(EN_K1) * 4 + (((keys >> SK_UP) & 1u) ? S_KEY_STEP : 0) - (((keys >> SK_DOWN) & 1u) ? S_KEY_STEP : 0);
         if (song.playing) {                                               /* the beat: the song's, or its BPM */
             if (clk_beat != prev_beat) {
                 prev_beat = clk_beat;
@@ -355,7 +356,7 @@ static int s_run(void)
                 sf.o[i].type = 0;
             if (!sf.lives) {
                 sf.over = 1;
-                s_message("WIPED OUT", "G5 AGAIN   HOME QUIT");
+                s_message("WIPED OUT", "F5 AGAIN   HOME QUIT");
             }
         }
         if (!sf.wiping && !sf.over)

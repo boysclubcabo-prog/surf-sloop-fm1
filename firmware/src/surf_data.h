@@ -3,7 +3,7 @@
 #include <stdint.h>
 typedef struct { uint16_t off, len; uint8_t w, h; int8_t ox, oy; } sfrm_t;
 typedef struct { uint8_t first, n, ms; } sanim_t;
-enum { SA_RIDE, SA_SPIN, SA_TUCK, SA_CARVE, SA_COUNT };
+enum { SA_RIDE, SA_SPIN, SA_TUCK, SA_DOWN, SA_UP, SA_COUNT };
 #define SURF_K4 5
 static const uint16_t SPAL[16] = {0, 0xDDEF, 0xDD2B, 0xDC4A, 0x942C, 0xBB67, 0xAAC7, 0x82C9, 0x3B4F, 0x8A06, 0x7165, 0x5167, 0x30C4, 0x08C4, 0x0000, 0x0000};
 static const sfrm_t SFRM[] = {
@@ -21,7 +21,7 @@ static const sfrm_t SFRM[] = {
     {5719, 551, 33, 40, -19, -40},
     {6270, 424, 22, 40, -5, -40},
 };
-static const sanim_t SANIM[SA_COUNT] = {{0, 5, 110}, {5, 4, 90}, {9, 1, 120}, {10, 3, 100}};
+static const sanim_t SANIM[SA_COUNT] = {{0, 5, 110}, {5, 4, 90}, {9, 1, 120}, {10, 2, 110}, {12, 1, 110}};
 static const uint8_t SDATA[6694] = {
     240, 112, 31, 240, 240, 64, 14, 0, 9, 6, 30, 15, 240, 240, 14, 0, 14, 41, 21, 19, 9, 15, 240, 192, 14, 9, 22, 21, 9, 5, 3, 1,
     3, 15, 240, 208, 15, 9, 6, 3, 1, 6, 25, 19, 6, 240, 192, 30, 26, 5, 3, 5, 22, 11, 9, 6, 14, 240, 176, 14, 11, 10, 22, 10,

@@ -15,7 +15,7 @@ firmware at a time: install whichever you want to play.
 
 | | |
 |---|---|
-| F3 (the lowest key) / G5 (the highest), or KNOB 1 | ride up / down the wave: low = a muffled low-pass, high = a bright high-pass |
+| F3 (the lowest key) / G5 (the highest), or KNOB 1 | turn up / down the wave (fast; he leans into each turn): low = a muffled low-pass, high = a bright high-pass |
 | F5 | jump straight up and down, anywhere: over a rock **+200**, on the beat **+100** |
 | A3, held | tuck: faster, double points |
 | HOME | quit (the filter goes back as it was) |

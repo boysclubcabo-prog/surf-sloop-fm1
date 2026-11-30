@@ -22,11 +22,12 @@ SRC = ROOT / "assets" / "surf-src"
 OUT = ROOT / "firmware" / "src" / "surf_data.h"
 TARGET = 40                                   # pixels tall in the sprite; drawn 1.25x (K4 = 5)
 K4 = 5
-# animations, in the order RIDE, SPIN (the wipeout's tumble), TUCK, CARVE (steering): (files, ms per frame)
+# animations, in the order RIDE, SPIN (the wipeout's tumble), TUCK, DOWN and UP (turning down / up the face): (files, ms per frame)
 ANIMS = [("RIDE", [f"ride_{i}" for i in (26, 27, 28, 29, 30)], 110),
          ("SPIN", [f"move_{i}" for i in (31, 32, 33, 34)], 90),
          ("TUCK", ["move_35"], 120),
-         ("CARVE", [f"carve_{i}" for i in (40, 41, 42)], 100)]
+         ("DOWN", ["carve_40", "carve_41"], 110),
+         ("UP", ["carve_42"], 110)]
 
 
 def rgb565(c):
